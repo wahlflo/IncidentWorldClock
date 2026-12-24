@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World Clock</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23c9d8f5'/%3E%3Cpath d='M16 7v9l6 4' fill='none' stroke='%23414a68' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(oklch(.985 .006 285), oklch(.225 .015 285));
+    --surface: light-dark(oklch(1 0 0), oklch(.28 .018 285));
+    --line: light-dark(oklch(.89 .015 285), oklch(.38 .022 285));
+    --text: light-dark(oklch(.36 .035 285), oklch(.92 .015 285));
+    --muted: light-dark(oklch(.5 .03 285), oklch(.74 .025 285));
+    --accent: light-dark(oklch(.88 .055 265), oklch(.42 .06 265));
+    --alert: light-dark(oklch(.5 .13 15), oklch(.82 .09 15));
+    --alert-fill: light-dark(oklch(.93 .04 15), oklch(.34 .05 15));
+    --sans: system-ui, "Segoe UI", Roboto, sans-serif;
+    --focus: light-dark(oklch(.55 .13 265), oklch(.8 .09 265));
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  body, body * { font-variant-numeric: tabular-nums !important; } /* equal digit widths, so clocks do not wobble */
+  body {
+    margin: 0; height: 100vh; height: 100dvh; overflow: hidden;
+    padding: clamp(.6rem, 1.5vmin, 1.25rem);
+    display: flex; flex-direction: column; gap: clamp(.6rem, 1.5vmin, 1.25rem);
+    background: var(--bg); color: var(--text);
+    font: 1rem/1.45 var(--sans);
+  }
+  h2, p { margin: 0; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  header, footer { display: flex; gap: 1rem; align-items: flex-start; justify-content: space-between; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+    min-height: 2.5rem; padding: .4rem .9rem; border-radius: .4rem;
+    border: 1px solid var(--line); background: var(--surface);
+  }
+  .btn:hover { border-color: var(--muted); }
+  .btn svg { width: 1.2rem; height: 1.2rem; flex: none; }
+  #theme { width: 2.5rem; padding: 0; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--text); font-weight: 600; }
+
+  #incident {
+    padding: .5rem 1rem; text-align: right;
+    border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
+  }
+  #incident:hover { border-color: var(--muted); }
+  #incident > span { display: block; }
+  #incident .label, #incident .start { font-size: .9rem; color: var(--muted); }
+  #incident .value { font: 600 1.9rem/1.3 var(--sans); white-space: nowrap; }
+  #incident.active { border-color: var(--alert-fill); background: var(--alert-fill); }
+  #incident.active .value { color: var(--alert); }
+  #incident.active .label, #incident.active .start { color: var(--text); }
+  @media (max-height: 32rem) {
+    #incident { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 .8rem; padding: .2rem .8rem; }
+    #incident .value { font-size: 1.3rem; }
+  }
+
+  #notice {
+    display: flex; gap: 1rem; align-items: center; justify-content: space-between;
+    padding: .3rem 1rem;
+    border: 1px solid var(--alert); border-radius: .5rem; background: var(--surface);
+    overflow-wrap: anywhere;
+  }
+  [hidden] { display: none !important; }
+
+  /* fitTiles() sets --w, --h and --t (tile size and font size of the clock); everything in a tile scales with --t. */
+  main { flex: 1; min-height: 0; }
+  #tiles {
+    --gap: clamp(.35rem, 1.2vmin, 1rem);
+    height: 100%; margin: 0; padding: 0; list-style: none;
+    display: flex; flex-wrap: wrap; gap: var(--gap); align-content: center; justify-content: center;
+  }
+  .tile {
+    position: relative; min-width: 0; overflow: hidden;
+    flex: none; width: var(--w); height: var(--h);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    border-radius: clamp(.4rem, calc(var(--t) * .22), 1.25rem);
+    border: 1px solid var(--line); background: var(--surface);
+    padding-bottom: calc(var(--t) * .38); /* room for the city in the corner */
+    font-size: var(--t); line-height: 1.3; white-space: nowrap;
+  }
+  .tile > * { max-width: 94%; }
+  .tile h2 { color: light-dark(oklch(.5 .12 var(--hue)), oklch(.84 .085 var(--hue))); 
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    font-size: .38em; line-height: 1.2; height: 2.1em; font-weight: 800; /* fixed height, so that all clocks line up */
+  }
+  .tile h2 .name { font-size: .71em; font-weight: 700; }
+  .tile .city {
+    position: absolute; left: calc(var(--t) * .18); bottom: calc(var(--t) * .1); max-width: calc(100% - var(--t) * .36);
+    font-size: max(.21em, min(.25em, 10px)); color: var(--muted);
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .tile .date { margin-top: .25em; font-size: .25em; }
+  .tile .date, .tile .sec { color: var(--muted); }
+  .tile .time { font: 600 1em/1.15 var(--sans); letter-spacing: -.01em; }
+  .tile .sec { font-size: .45em; font-weight: 400; letter-spacing: 0; }
+  .tile .offset { font: 500 .28em/1.4 var(--sans); }
+  .no-sec .sec, .no-date .date { display: none; }
+  /* Small tiles: abbreviation only, or the name if there is none. */
+  .no-name .tile h2 { font-size: .42em; height: 1.2em; }
+  .no-name .tile h2.has-abbr .name { display: none; }
+  .tile.utc {
+    border: 2px solid light-dark(oklch(.68 .11 var(--hue)), oklch(.7 .1 var(--hue)));
+    background: light-dark(oklch(.92 .045 var(--hue)), oklch(.36 .055 var(--hue)));
+  }
+  .tile.utc h2 { color: light-dark(oklch(.42 .12 var(--hue)), oklch(.88 .07 var(--hue))); }
+  .tile.utc .date, .tile.utc .sec { color: light-dark(oklch(.44 .05 var(--hue)), oklch(.83 .04 var(--hue))); }
+  .icon-btn {
+    width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: .4rem;
+    background: none; color: var(--muted); font-size: 1.4rem; line-height: 1;
+  }
+  .icon-btn:hover { background: var(--bg); color: var(--text); }
+  .tile .icon-btn { position: absolute; top: .2rem; right: .2rem; width: 1.75rem; height: 1.75rem; color: inherit; }
+  .tile .icon-btn:hover { background: light-dark(#fff9, #0004); }
+  @media (hover: hover) {
+    .tile .icon-btn { opacity: 0; }
+    .tile:hover .icon-btn, .tile .icon-btn:focus-visible { opacity: 1; }
+  }
+
+  dialog {
+    width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1.25rem;
+    border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); color: var(--text);
+  }
+  dialog::backdrop { background: rgb(5 12 15 / .55); }
+  .dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .9rem; }
+  .dialog-head h2 { font-size: 1.2rem; }
+  dialog input {
+    width: 100%; min-height: 2.75rem; padding: .5rem .75rem;
+    border: 1px solid var(--muted); border-radius: .4rem; background: var(--bg);
+  }
+  #zone-list { height: min(26rem, 55dvh); overflow-y: auto; margin-top: .75rem; }
+  #zone-list h3 { margin: .75rem .6rem .25rem; font-size: .9rem; font-weight: 600; color: var(--muted); }
+  .zone {
+    display: grid; grid-template-columns: 1.5rem 1fr auto; gap: .25rem .5rem; align-items: center;
+    width: 100%; padding: .5rem .6rem; border: 0; border-radius: .4rem; background: none; text-align: left;
+  }
+  .zone:hover { background: var(--bg); }
+  .zone:focus-visible { outline-offset: -3px; }
+  .zone small { display: block; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+  .zone .off { font-size: .9rem; }
+  .zone[aria-pressed="true"] { font-weight: 600; }
+  .empty { padding: 1rem .6rem; color: var(--muted); }
+
+  #incident-dialog .btn { width: 100%; }
+  #incident-form { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+  #incident-form label { display: block; margin-bottom: .35rem; font-weight: 600; }
+  #incident-preview { margin: .4rem 0 .9rem; color: var(--muted); font-size: .95rem; }
+  #incident-preview.bad { color: var(--alert); }
+  #incident-clear { margin-top: .6rem; }
+</style>
+</head>
+<body>
+<header>
+  <button class="btn" id="theme" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
+  </button>
+  <button id="incident" type="button" aria-haspopup="dialog">
+    <span class="label"></span><span class="value"></span><span class="start"></span>
+  </button>
+</header>
+
+<div id="notice" role="status" hidden>
+  <span></span><button class="icon-btn" type="button" aria-label="Dismiss">×</button>
+</div>
+
+<main><ul id="tiles"></ul></main>
+
+<footer>
+  <button class="btn" id="copy" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/></svg>
+    <span role="status">Copy link</span>
+  </button>
+  <button class="btn" id="add" type="button">+ Add time zone</button>
+</footer>
+
+<dialog id="zone-dialog" aria-labelledby="zone-title">
+  <div class="dialog-head">
+    <h2 id="zone-title">Add time zones</h2>
+    <button class="icon-btn" type="button" data-close aria-label="Close">×</button>
+  </div>
+  <input id="zone-search" type="search" placeholder="City, zone or offset" aria-label="Search time zones" autocomplete="off">
+  <div id="zone-list"></div>
+</dialog>
+
+<dialog id="incident-dialog" aria-labelledby="incident-title">
+  <div class="dialog-head">
+    <h2 id="incident-title">Incident start</h2>
+    <button class="icon-btn" type="button" data-close aria-label="Close">×</button>
+  </div>
+  <button class="btn primary" id="incident-now" type="button">Count from now</button>
+  <form id="incident-form">
+    <label for="incident-input">Or pick a start time in UTC</label>
+    <input id="incident-input" type="datetime-local" required>
+    <p id="incident-preview"></p>
+    <button class="btn" type="submit">Set start time</button>
+    <button class="btn" id="incident-clear" type="button">Clear counter</button>
+  </form>
+</dialog>
+
+<script>
+'use strict';
+const $ = (selector, root = document) => root.querySelector(selector);
+const MINUTE = 60_000, DAY = 86_400_000;
+
+/* ---------- Time zones ---------- */
+
+// Some browsers still report outdated names. Always use the current ones so links look the same everywhere.
+const RENAMED = {
+  'Asia/Calcutta': 'Asia/Kolkata', 'Asia/Katmandu': 'Asia/Kathmandu', 'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Asia/Rangoon': 'Asia/Yangon', 'Europe/Kiev': 'Europe/Kyiv',
+  'America/Buenos_Aires': 'America/Argentina/Buenos_Aires', 'America/Godthab': 'America/Nuuk',
+};
+const UTC_NAMES = new Set(['UTC', 'GMT', 'Etc/UTC', 'Etc/GMT', 'Etc/UCT', 'Etc/Universal', 'Etc/Zulu', 'Etc/Greenwich']);
+const COMMON = [
+  'America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York', 'America/Sao_Paulo',
+  'Europe/London', 'Europe/Berlin', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Sydney',
+];
+// Extra search terms for places that are not themselves a zone name.
+const KEYWORDS = {
+  'America/Los_Angeles': 'usa pst pdt pacific san francisco seattle california', 'America/Denver': 'usa mst mdt mountain',
+  'America/Chicago': 'usa cst cdt central dallas austin houston texas', 'America/New_York': 'usa est edt eastern boston washington atlanta miami',
+  'America/Sao_Paulo': 'brazil brasil', 'America/Toronto': 'canada', 'America/Vancouver': 'canada',
+  'Europe/London': 'uk england gmt bst', 'Europe/Dublin': 'ireland', 'Europe/Lisbon': 'portugal',
+  'Europe/Berlin': 'germany deutschland munich münchen frankfurt hamburg cet cest', 'Europe/Paris': 'france cet cest',
+  'Europe/Madrid': 'spain barcelona', 'Europe/Rome': 'italy milan', 'Europe/Zurich': 'switzerland zürich geneva',
+  'Europe/Vienna': 'austria wien', 'Europe/Amsterdam': 'netherlands', 'Europe/Warsaw': 'poland krakow',
+  'Asia/Dubai': 'uae abu dhabi', 'Asia/Kolkata': 'india ist mumbai bangalore bengaluru delhi hyderabad pune chennai',
+  'Asia/Shanghai': 'china beijing shenzhen', 'Asia/Tokyo': 'japan jst', 'Asia/Seoul': 'korea',
+  'Asia/Jerusalem': 'israel tel aviv', 'Asia/Ho_Chi_Minh': 'vietnam saigon hanoi', 'Asia/Manila': 'philippines',
+  'Australia/Sydney': 'canberra aest aedt', 'Pacific/Auckland': 'new zealand wellington',
+};
+
+// Browsers often report only "GMT+1" instead of "CET", so the common abbreviations are listed here by zone name.
+const ABBREVIATIONS = {
+  'Coordinated Universal Time': 'UTC', 'Greenwich Mean Time': 'GMT', 'British Summer Time': 'BST', 'Irish Standard Time': 'IST',
+  'Western European Standard Time': 'WET', 'Western European Summer Time': 'WEST',
+  'Central European Standard Time': 'CET', 'Central European Summer Time': 'CEST',
+  'Eastern European Standard Time': 'EET', 'Eastern European Summer Time': 'EEST',
+  'Moscow Standard Time': 'MSK', 'Samara Standard Time': 'SAMT', 'Yekaterinburg Standard Time': 'YEKT', 'Omsk Standard Time': 'OMST',
+  'Novosibirsk Standard Time': 'NOVT', 'Krasnoyarsk Standard Time': 'KRAT', 'Irkutsk Standard Time': 'IRKT',
+  'Yakutsk Standard Time': 'YAKT', 'Vladivostok Standard Time': 'VLAT', 'Magadan Standard Time': 'MAGT',
+  'Sakhalin Standard Time': 'SAKT', 'Kamchatka Standard Time': 'PETT',
+  'Eastern Standard Time': 'EST', 'Eastern Daylight Time': 'EDT', 'Central Standard Time': 'CST', 'Central Daylight Time': 'CDT',
+  'Mountain Standard Time': 'MST', 'Mountain Daylight Time': 'MDT', 'Pacific Standard Time': 'PST', 'Pacific Daylight Time': 'PDT',
+  'Alaska Standard Time': 'AKST', 'Alaska Daylight Time': 'AKDT', 'Hawaii-Aleutian Standard Time': 'HST', 'Hawaii-Aleutian Daylight Time': 'HDT',
+  'Atlantic Standard Time': 'AST', 'Atlantic Daylight Time': 'ADT', 'Newfoundland Standard Time': 'NST', 'Newfoundland Daylight Time': 'NDT',
+  'Cuba Standard Time': 'CST', 'Cuba Daylight Time': 'CDT', 'Mexican Pacific Standard Time': 'MST',
+  'Brasilia Standard Time': 'BRT', 'Amazon Standard Time': 'AMT', 'Argentina Standard Time': 'ART', 'Uruguay Standard Time': 'UYT',
+  'Chile Standard Time': 'CLT', 'Chile Summer Time': 'CLST', 'Bolivia Time': 'BOT', 'Colombia Standard Time': 'COT',
+  'Ecuador Time': 'ECT', 'Peru Standard Time': 'PET', 'Venezuela Time': 'VET', 'Paraguay Standard Time': 'PYT',
+  'West Africa Time': 'WAT', 'West Africa Standard Time': 'WAT', 'Central Africa Time': 'CAT', 'East Africa Time': 'EAT', 'South Africa Standard Time': 'SAST',
+  'Israel Standard Time': 'IST', 'Israel Daylight Time': 'IDT', 'Arabian Standard Time': 'AST', 'Gulf Standard Time': 'GST',
+  'Türkiye Standard Time': 'TRT', 'Turkey Standard Time': 'TRT', 'Kazakhstan Time': 'ALMT', 'Kyrgyzstan Time': 'KGT',
+  'Tajikistan Time': 'TJT', 'Turkmenistan Standard Time': 'TMT', 'Ulaanbaatar Standard Time': 'ULAT', 'Brunei Time': 'BNT',
+  'Maldives Time': 'MVT', 'Mauritius Standard Time': 'MUT', 'Réunion Time': 'RET', 'Seychelles Time': 'SCT',
+  'Azores Standard Time': 'AZOT', 'Azores Summer Time': 'AZOST', 'Cape Verde Standard Time': 'CVT',
+  'Papua New Guinea Time': 'PGT', 'New Caledonia Standard Time': 'NCT', 'Tonga Standard Time': 'TOT', 'Tahiti Time': 'TAHT',
+  'Guyana Time': 'GYT', 'Suriname Time': 'SRT', 'French Guiana Time': 'GFT', 'Acre Standard Time': 'ACT', 'Yukon Time': 'MST',
+  'Iran Standard Time': 'IRST', 'Armenia Standard Time': 'AMT', 'Azerbaijan Standard Time': 'AZT', 'Georgia Standard Time': 'GET',
+  'Afghanistan Time': 'AFT', 'Pakistan Standard Time': 'PKT', 'Uzbekistan Standard Time': 'UZT', 'India Standard Time': 'IST',
+  'Nepal Time': 'NPT', 'Bangladesh Standard Time': 'BST', 'Bhutan Time': 'BTT', 'Myanmar Time': 'MMT', 'Indochina Time': 'ICT',
+  'Western Indonesia Time': 'WIB', 'Central Indonesia Time': 'WITA', 'Eastern Indonesia Time': 'WIT',
+  'Singapore Standard Time': 'SGT', 'Malaysia Time': 'MYT', 'Philippine Standard Time': 'PHT', 'China Standard Time': 'CST',
+  'Hong Kong Standard Time': 'HKT', 'Taiwan Standard Time': 'CST', 'Taipei Standard Time': 'CST',
+  'Japan Standard Time': 'JST', 'Korean Standard Time': 'KST',
+  'Australian Western Standard Time': 'AWST', 'Australian Central Western Standard Time': 'ACWST',
+  'Australian Central Standard Time': 'ACST', 'Australian Central Daylight Time': 'ACDT',
+  'Australian Eastern Standard Time': 'AEST', 'Australian Eastern Daylight Time': 'AEDT',
+  'Lord Howe Standard Time': 'LHST', 'Lord Howe Daylight Time': 'LHDT',
+  'New Zealand Standard Time': 'NZST', 'New Zealand Daylight Time': 'NZDT', 'Chatham Standard Time': 'CHAST', 'Chatham Daylight Time': 'CHADT',
+  'Fiji Standard Time': 'FJT', 'Samoa Standard Time': 'SST', 'American Samoa Standard Time': 'SST', 'Chamorro Standard Time': 'ChST',
+};
+
+const formatters = new Map();
+function formatter(zone) {
+  if (!formatters.has(zone)) {
+    formatters.set(zone, new Intl.DateTimeFormat('en-US', {
+      timeZone: zone, hourCycle: 'h23', timeZoneName: 'long',
+      year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+    }));
+  }
+  return formatters.get(zone);
+}
+
+/** Canonical zone name, or null if the browser does not know it. */
+function normalizeZone(name) {
+  try {
+    const resolved = formatter(name).resolvedOptions().timeZone;
+    if (UTC_NAMES.has(resolved)) return 'UTC';
+    const renamed = RENAMED[resolved];
+    if (!renamed) return resolved;
+    try { formatter(renamed); return renamed; } catch { return resolved; }
+  } catch {
+    return null;
+  }
+}
+
+function zoneInfo(zone, now) {
+  const p = Object.fromEntries(formatter(zone).formatToParts(now).map(x => [x.type, x.value]));
+  const wall = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return { wall, offset: Math.round((wall - now) / MINUTE), longName: p.timeZoneName, abbreviation: ABBREVIATIONS[p.timeZoneName] || '' };
+}
+
+const pad = n => String(n).padStart(2, '0');
+const cityName = zone => zone.split('/').pop().replaceAll('_', ' ');
+function formatOffset(minutes) {
+  const abs = Math.abs(minutes);
+  return `UTC${minutes < 0 ? '−' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+/* ---------- State and URL ---------- */
+
+const state = { zones: [], theme: null, incident: null };
+
+function parseIncident(text) {
+  let s = text.trim();
+  if (/T.* \d\d:?\d\d$/.test(s)) s = s.replace(' ', '+'); // an unescaped "+" in a URL arrives as a space
+  const m = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d(?:\.\d+)?)?)(Z|[+-]\d\d:?\d\d)?$/i.exec(s);
+  if (!m) return null;
+  const zone = (m[3] || 'Z').toUpperCase().replace(/^([+-]\d\d)(\d\d)$/, '$1:$2');
+  const ms = Date.parse(`${m[1]}T${m[2]}${zone}`); // no zone given means UTC
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function readUrl() {
+  const params = new URLSearchParams(location.search);
+  const problems = [];
+
+  if (params.has('tz')) {
+    const zones = new Set();
+    for (const raw of params.getAll('tz').join(',').split(',').map(s => s.trim()).filter(Boolean)) {
+      const zone = normalizeZone(raw) || normalizeZone(raw.replaceAll(' ', '_')) || normalizeZone(raw.replaceAll(' ', '+'));
+      if (zone) zones.add(zone); else problems.push(`unknown time zone “${raw}”`);
+    }
+    zones.delete('UTC');
+    state.zones = [...zones];
+  } else {
+    const local = normalizeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    state.zones = local && local !== 'UTC' ? [local] : [];
+  }
+
+  const theme = params.get('theme')?.toLowerCase();
+  state.theme = theme === 'dark' || theme === 'light' ? theme : null;
+  if (theme && !state.theme) problems.push(`unknown theme “${theme}”`);
+
+  const incident = params.get('incident');
+  state.incident = incident ? parseIncident(incident) : null;
+  if (incident && state.incident === null) problems.push(`invalid incident time “${incident}”`);
+
+  $('#notice span').textContent = `Ignored from the link: ${problems.join(', ')}.`;
+  $('#notice').hidden = !problems.length;
+}
+
+function writeUrl() {
+  const params = new URLSearchParams(location.search);
+  for (const key of ['tz', 'theme', 'incident']) params.delete(key);
+  const parts = [...params].map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+  const readable = s => encodeURIComponent(s).replaceAll('%2F', '/').replaceAll('%2C', ',').replaceAll('%3A', ':');
+  parts.push(`tz=${readable(state.zones.join(','))}`);
+  if (state.theme) parts.push(`theme=${state.theme}`);
+  if (state.incident !== null) parts.push(`incident=${readable(new Date(state.incident).toISOString().replace('.000Z', 'Z'))}`);
+  history.replaceState(null, '', `?${parts.join('&')}${location.hash}`);
+}
+
+function update(changes) {
+  Object.assign(state, changes);
+  writeUrl();
+  render();
+}
+
+/* ---------- Rendering ---------- */
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const activeTheme = () => state.theme || (systemDark.matches ? 'dark' : 'light');
+
+// Hues of the city names, ordered so that neighbouring tiles differ.
+const UTC_HUE = 265;
+const HUES = [165, 60, 325, 215, 110, 25, 295];
+
+/** All zones including UTC, from west to east. */
+function sortedZones(now) {
+  return ['UTC', ...state.zones]
+    .map(zone => ({ zone, ...zoneInfo(zone, now) }))
+    .sort((a, b) => a.offset - b.offset || (b.zone === 'UTC') - (a.zone === 'UTC') || a.longName.localeCompare(b.longName) || cityName(a.zone).localeCompare(cityName(b.zone)))
+    .map(entry => entry.zone);
+}
+
+let tiles = [];
+function createTile(zone, index) {
+  const isUtc = zone === 'UTC';
+  const tile = { zone, name: el('span', { className: 'name' }), abbr: el('span', { className: 'abbr' }), date: el('p', { className: 'date' }), hm: el('span'), sec: el('span', { className: 'sec' }), offset: el('p', { className: 'offset' }) };
+  tile.node = el('li', { className: isUtc ? 'tile utc' : 'tile', title: zone },
+    el('h2', {}, tile.name, tile.abbr),
+    el('p', { className: 'city', textContent: isUtc ? '' : cityName(zone) }), tile.date,
+    el('div', { className: 'time' }, tile.hm, tile.sec), tile.offset);
+  tile.node.style.setProperty('--hue', isUtc ? UTC_HUE : HUES[index % HUES.length]);
+  if (!isUtc) {
+    const remove = el('button', { type: 'button', className: 'icon-btn', textContent: '×', title: 'Remove' });
+    remove.setAttribute('aria-label', `Remove ${cityName(zone)}`);
+    remove.onclick = () => { update({ zones: state.zones.filter(z => z !== zone) }); $('#add').focus(); };
+    tile.node.append(remove);
+  }
+  return tile;
+}
+
+/** Tiles have a comfortable size and only shrink when they would not fit on the screen otherwise. */
+function fitTiles() {
+  const box = $('#tiles'), n = tiles.length;
+  const gap = parseFloat(getComputedStyle(box).columnGap) || 0;
+  // Space one tile needs, in multiples of the clock font size. Details are dropped when clocks get too small.
+  const levels = [
+    { className: '', w: 4.2, h: 3.25, minSize: 50 },
+    { className: 'no-sec no-name', w: 3.4, h: 2.95, minSize: 44 },
+    { className: 'no-sec no-name no-date', w: 3.4, h: 2.6, minSize: 0 },
+  ];
+  const width = box.clientWidth, height = box.clientHeight;
+  const comfortable = Math.max(56, Math.min(width, height) * .1);
+  let best;
+  for (const level of levels) {
+    best = { size: 0 };
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols);
+      const cellW = (width - (cols - 1) * gap) / cols, cellH = (height - (rows - 1) * gap) / rows;
+      const size = Math.min(cellW / level.w, cellH / level.h, comfortable);
+      // Among equally large layouts the widest one wins: fill the row before starting another.
+      if (size >= best.size) {
+        best = {
+          size, cols, className: level.className,
+          w: Math.floor(Math.min(cellW, size * level.w * 1.15)), h: Math.floor(Math.min(cellH, size * level.h * 1.15)),
+        };
+      }
+    }
+    if (best.size >= level.minSize) break;
+  }
+  if (!best.size) return;
+  box.className = best.className;
+  // Narrow the row so that it wraps after exactly best.cols tiles.
+  const spare = width - best.cols * best.w - (best.cols - 1) * gap;
+  box.style.paddingInline = `${Math.max(0, Math.floor(spare / 2) - 1)}px`;
+  box.style.setProperty('--w', `${best.w}px`);
+  box.style.setProperty('--h', `${best.h}px`);
+  box.style.setProperty('--t', `${best.size}px`);
+  fitNames();
+}
+
+/** Keep every zone name on one line by shrinking the ones that are too long. */
+function fitNames() {
+  for (const t of tiles) t.name.style.fontSize = '';
+  const scales = tiles.map(t => t.node.clientWidth * .94 / t.name.offsetWidth); // Infinity while hidden
+  tiles.forEach((t, i) => {
+    if (scales[i] < 1) t.name.style.fontSize = `${Math.floor(scales[i] * 700) / 1000}em`; // .71em is the normal size
+  });
+}
+
+function render() {
+  if (state.theme) document.documentElement.dataset.theme = state.theme;
+  else delete document.documentElement.dataset.theme;
+  $('#theme').title = activeTheme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+  $('#theme').setAttribute('aria-label', $('#theme').title);
+
+  tiles = sortedZones(Math.floor(Date.now() / 1000) * 1000).map(createTile);
+  $('#tiles').replaceChildren(...tiles.map(t => t.node));
+  fitTiles();
+  tick();
+}
+
+function formatDuration(ms) {
+  const minutes = Math.floor(ms / MINUTE);
+  return `${Math.floor(minutes / 1440)}d ${pad(Math.floor(minutes / 60) % 24)}h ${pad(minutes % 60)}m`;
+}
+
+function tick() {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  let renamed = false;
+  // Daylight saving time can change the order while the page is open.
+  if (sortedZones(now).some((zone, i) => zone !== tiles[i].zone)) return render();
+  for (const t of tiles) {
+    const { wall, offset, longName, abbreviation } = zoneInfo(t.zone, now);
+    if (t.name.textContent !== longName) {
+      t.name.textContent = longName;
+      renamed = true;
+    }
+    t.abbr.textContent = abbreviation && `- ${abbreviation} -`;
+    t.name.closest('h2').classList.toggle('has-abbr', Boolean(abbreviation));
+    t.node.title = `${longName}${abbreviation ? ` (${abbreviation})` : ''}, ${t.zone}`;
+    const iso = new Date(wall).toISOString();
+    const days = Math.floor(wall / DAY) - Math.floor(now / DAY);
+    t.hm.textContent = iso.slice(11, 16);
+    t.sec.textContent = iso.slice(16, 19);
+    t.offset.textContent = formatOffset(offset) + (days ? ` ${days > 0 ? '+1' : '−1'} day` : '');
+    t.date.textContent = new Date(wall).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+  }
+
+  if (renamed) fitNames();
+
+  const box = $('#incident'), active = state.incident !== null;
+  const elapsed = active ? now - state.incident : 0;
+  const future = elapsed < -2 * MINUTE; // smaller gaps are just clocks that disagree slightly
+  box.classList.toggle('active', active);
+  $('.label', box).textContent = future ? 'Time until incident' : 'Time since incident';
+  $('.value', box).textContent = active ? formatDuration(future ? -elapsed : Math.max(0, elapsed)) : '–d –h –m';
+  $('.start', box).textContent = active
+    ? `${future ? 'Starts' : 'Started'} ${new Date(state.incident).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+    : 'Click to set the start';
+}
+
+function scheduleTick() {
+  setTimeout(() => { tick(); scheduleTick(); }, 1000 - Date.now() % 1000);
+}
+
+/* ---------- Time zone dialog ---------- */
+
+let catalog = null;
+function openZoneDialog() {
+  const now = Date.now();
+  if (!catalog) {
+    const names = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : COMMON;
+    catalog = [...new Set([...COMMON, ...names].map(normalizeZone))].filter(z => z && z !== 'UTC').map(zone => ({ zone, city: cityName(zone) }));
+    catalog.sort((a, b) => a.city.localeCompare(b.city));
+  }
+  for (const entry of catalog) { // recomputed on every open because of daylight saving time
+    const { offset, longName, abbreviation } = zoneInfo(entry.zone, now);
+    entry.offset = formatOffset(offset);
+    entry.longName = longName;
+    entry.abbreviation = abbreviation;
+    entry.search = [entry.zone.replaceAll('_', ' '), longName, abbreviation, entry.offset.replace('−', '-'), KEYWORDS[entry.zone] || ''].join(' ').toLowerCase();
+  }
+  $('#zone-search').value = '';
+  renderZoneList();
+  $('#zone-dialog').showModal();
+  $('#zone-search').focus();
+}
+
+function zoneRow(entry) {
+  const check = el('span', { ariaHidden: 'true' });
+  const button = el('button', { type: 'button', className: 'zone' }, check,
+    el('span', {}, entry.city, el('small', { textContent: `${entry.zone} · ${entry.longName}${entry.abbreviation ? ` (${entry.abbreviation})` : ''}` })),
+    el('span', { className: 'off', textContent: entry.offset }));
+  button.dataset.zone = entry.zone;
+  return button;
+}
+
+function markSelected() {
+  for (const row of document.querySelectorAll('.zone')) {
+    const on = state.zones.includes(row.dataset.zone);
+    row.setAttribute('aria-pressed', on);
+    row.firstChild.textContent = on ? '✓' : '+';
+  }
+}
+
+function renderZoneList() {
+  const query = $('#zone-search').value.trim().toLowerCase().replaceAll('_', ' ').replaceAll('−', '-');
+  const list = $('#zone-list');
+  if (!query) {
+    const common = COMMON.map(z => catalog.find(e => e.zone === z)).filter(Boolean);
+    list.replaceChildren(el('h3', { textContent: 'Common' }), ...common.map(zoneRow),
+      el('h3', { textContent: 'All time zones' }), ...catalog.filter(e => !common.includes(e)).map(zoneRow));
+  } else {
+    const terms = query.split(/\s+/);
+    const rank = e => e.city.toLowerCase().startsWith(query) ? 0 : KEYWORDS[e.zone]?.includes(query) ? 1 : 2;
+    const hits = catalog.filter(e => terms.every(t => e.search.includes(t))).sort((a, b) => rank(a) - rank(b));
+    list.replaceChildren(...(hits.length ? hits.map(zoneRow)
+      : [el('p', { className: 'empty', textContent: 'No match. Try a larger city nearby or an offset such as +05:30.' })]));
+  }
+  list.scrollTop = 0;
+  markSelected();
+}
+
+$('#zone-search').oninput = renderZoneList;
+$('#zone-search').onkeydown = e => {
+  if (e.key === 'Enter' && e.target.value.trim()) $('.zone')?.click();
+};
+$('#zone-list').onclick = e => {
+  const zone = e.target.closest('.zone')?.dataset.zone;
+  if (!zone) return;
+  update({ zones: state.zones.includes(zone) ? state.zones.filter(z => z !== zone) : [...state.zones, zone] });
+  markSelected();
+};
+
+/* ---------- Incident dialog ---------- */
+
+const incidentInput = $('#incident-input');
+
+function previewIncident() {
+  const ms = parseIncident(incidentInput.value);
+  const future = ms !== null && ms > Date.now();
+  const preview = $('#incident-preview');
+  preview.classList.toggle('bad', future);
+  preview.textContent = ms === null ? 'Enter a date and time.'
+    : future ? `That is in the future. It is now ${new Date().toISOString().slice(11, 16)} UTC.`
+    : `${formatDuration(Date.now() - ms)} ago`;
+  return ms !== null && !future ? ms : null;
+}
+
+$('#incident').onclick = () => {
+  incidentInput.value = new Date(state.incident ?? Date.now()).toISOString().slice(0, 16);
+  $('#incident-clear').hidden = state.incident === null;
+  previewIncident();
+  $('#incident-dialog').showModal();
+};
+incidentInput.oninput = previewIncident;
+
+function setIncident(ms) {
+  update({ incident: ms });
+  $('#incident-dialog').close();
+}
+$('#incident-now').onclick = () => setIncident(Math.floor(Date.now() / 1000) * 1000);
+$('#incident-clear').onclick = () => setIncident(null);
+$('#incident-form').onsubmit = e => {
+  e.preventDefault();
+  const ms = previewIncident();
+  if (ms !== null) setIncident(ms); else incidentInput.focus();
+};
+
+/* ---------- Other controls ---------- */
+
+for (const dialog of document.querySelectorAll('dialog')) {
+  $('[data-close]', dialog).onclick = () => dialog.close();
+  let downOnBackdrop = false;
+  const outside = e => {
+    const r = dialog.getBoundingClientRect();
+    return e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  dialog.onpointerdown = e => { downOnBackdrop = outside(e); };
+  dialog.onclick = e => { if (downOnBackdrop && outside(e)) dialog.close(); };
+}
+
+$('#add').onclick = openZoneDialog;
+new ResizeObserver(fitTiles).observe($('#tiles'));
+$('#notice button').onclick = () => { $('#notice').hidden = true; };
+$('#theme').onclick = () => update({ theme: activeTheme() === 'dark' ? 'light' : 'dark' });
+systemDark.onchange = render;
+
+$('#copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    $('#copy span').textContent = 'Link copied';
+    setTimeout(() => { $('#copy span').textContent = 'Copy link'; }, 2000);
+  } catch {
+    prompt('Copy this link:', location.href);
+  }
+};
+
+function loadFromUrl() {
+  readUrl();
+  writeUrl();
+  render();
+}
+window.onpopstate = loadFromUrl;
+loadFromUrl();
+scheduleTick();
+</script>
+</body>
+</html>
